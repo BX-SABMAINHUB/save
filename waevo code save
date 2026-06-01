@@ -84,7 +84,7 @@
             position: fixed; inset: 0;
             background: radial-gradient(circle at center, #0a0a14, #000);
             z-index: 10000;
-            display: none; /* Se mostrará vía JS tras comprobar baneo */
+            display: none;
             flex-direction: column; align-items: center; justify-content: center;
             backdrop-filter: blur(20px);
         }
@@ -1077,9 +1077,6 @@
             <div class="q-link" onclick="browser.navigate('101games')">
                 <i class="fas fa-gamepad q-icon" style="color:#00e5ff"></i><span class="q-text">101games</span>
             </div>
-            <div class="q-link" onclick="browser.navigate('https://nerd.com')">
-                <i class="fab fa-tiktok q-icon" style="color:#69C9D0"></i><span class="q-text">TikTok</span>
-            </div>
         </div>
     </div>
 </div>
@@ -1462,6 +1459,7 @@
             document.getElementById('bk-box-content').innerHTML = `
                 <div class="bk-title"><i class="fas fa-user-lock"></i> Bloquear usuario</div>
                 <input type="text" class="bk-input" id="ban-user-id" placeholder="Primeros 6 caracteres del ID (sin usr_)">
+                <input type="text" class="bk-input" id="ban-alias" placeholder="Alias / Nombre (opcional, ej: Alberto iOS)">
                 <div class="bk-row">
                     <input type="number" id="ban-time-value" placeholder="Cantidad" min="1" value="1">
                     <select id="ban-time-unit">
@@ -1480,14 +1478,12 @@
         },
         async _addBan() {
             const partialId = document.getElementById('ban-user-id').value.trim();
+            const alias = document.getElementById('ban-alias')?.value.trim() || '';
             const timeValue = parseInt(document.getElementById('ban-time-value').value);
             const timeUnit = document.getElementById('ban-time-unit').value;
             if (!partialId || !timeValue) return;
 
-            // Construir el prefijo completo: usr_ + lo que escriba el admin
             const fullPrefix = 'usr_' + partialId;
-
-            // Buscar usuarios que empiecen por ese prefijo
             const usersRef = window._fbRef(window._fbDB, 'alexbrowser_users');
             const snap = await window._fbGet(usersRef);
             const allUsers = snap.val() || {};
@@ -1509,14 +1505,15 @@
             }
             const expiresAt = Date.now() + ms;
 
-            // Bloquear a todos los usuarios que coincidan
             for (const userId of matchingIds) {
                 const banRef = window._fbRef(window._fbDB, `bans/${userId}`);
-                await window._fbSet(banRef, { expiresAt, bannedBy: 'admin' });
+                await window._fbSet(banRef, { expiresAt, bannedBy: 'admin', alias: alias || null });
             }
 
             ui.showToast(`${matchingIds.length} usuario(s) bloqueado(s) hasta ${new Date(expiresAt).toLocaleString()}`);
             document.getElementById('ban-user-id').value = '';
+            const aliasInput = document.getElementById('ban-alias');
+            if (aliasInput) aliasInput.value = '';
             this._loadBans();
         },
         async _loadBans() {
@@ -1531,12 +1528,13 @@
                 list.innerHTML = '<div style="color:var(--text-muted);padding:10px;">No hay bloqueos activos.</div>';
                 return;
             }
-            list.innerHTML = entries.map(([id, data]) => `
-                <div class="bk-list-item">
-                    <span>${id} - hasta ${new Date(data.expiresAt).toLocaleString()}</span>
+            list.innerHTML = entries.map(([id, data]) => {
+                const aliasText = data.alias ? ` (${data.alias})` : '';
+                return `<div class="bk-list-item">
+                    <span>${id}${aliasText} - hasta ${new Date(data.expiresAt).toLocaleString()}</span>
                     <button class="give-ab-btn" style="font-size:11px;" onclick="bkPanel._removeBan('${id}')">Eliminar</button>
-                </div>
-            `).join('');
+                </div>`;
+            }).join('');
         },
         async _removeBan(userId) {
             await window._fbRemove(window._fbRef(window._fbDB, `bans/${userId}`));
@@ -1580,9 +1578,8 @@
                 return;
             }
 
-            // Normalizar: quitar espacios, minúsculas y unificar símbolos de multiplicación
             let normalized = raw.replace(/\s+/g, '').toLowerCase();
-            normalized = normalized.replace(/[*×]/g, 'x');   // botón * o × → x
+            normalized = normalized.replace(/[*×]/g, 'x');
 
             if (normalized !== '1111x1111') {
                 this.currentInput = '';
@@ -2554,7 +2551,7 @@
     }
 
     /* ══════════════════════════════════════════════════════════
-       SISTEMA DE AMIGOS Y CHAT
+       SISTEMA DE AMIGOS Y CHAT (CORREGIDO)
     ══════════════════════════════════════════════════════════ */
     const friendsSystem = {
         _myId: null,
@@ -2643,7 +2640,7 @@
             } else {
                 area.innerHTML = `
                     <div style="margin-bottom:12px;">
-                        <input type="text" class="users-search-input" id="friend-search-input" placeholder="Primeros 6 caracteres del ID..." maxlength="6">
+                        <input type="text" class="users-search-input" id="friend-search-input" placeholder="Primeros 6 caracteres del ID (sin usr_)" maxlength="6">
                     </div>
                     <button class="give-ab-btn" style="width:100%;" onclick="friendsSystem._searchFriend()"><i class="fas fa-search"></i> Buscar</button>
                     <div id="friend-search-results" style="margin-top:12px;"></div>
@@ -2672,11 +2669,13 @@
                 ui.showToast('Introduce al menos 6 caracteres.');
                 return;
             }
+            // Construir el prefijo completo: usr_ + lo que escribe el usuario
+            const fullPrefix = 'usr_' + prefix;
             const usersRef = window._fbRef(window._fbDB, 'alexbrowser_users');
             const snap = await window._fbGet(usersRef);
             const users = snap.val();
             const results = Object.entries(users || {})
-                .filter(([id]) => id.startsWith(prefix) && id !== this._myId)
+                .filter(([id]) => id.startsWith(fullPrefix) && id !== this._myId)
                 .map(([id, data]) => ({ id, ...data }));
 
             const container = document.getElementById('friend-search-results');
@@ -2805,7 +2804,6 @@
 
     async function initWaevo() {
         const userId = await deviceStore.getOrCreateId();
-        // Verificar si el usuario está baneado (ya se verificó antes, pero repetimos por seguridad)
         if (window._fbReady) {
             const banRef = window._fbRef(window._fbDB, `bans/${userId}`);
             const banSnap = await window._fbGet(banRef);
@@ -2837,7 +2835,6 @@
             }
         }
 
-        // IMPORTANTE: No mostrar la calculadora otra vez
         await updatesManager.loadApplied();
         document.getElementById('ab-id-display').textContent = 'ID: ' + userId.slice(0, 14) + '…';
         abManager.init(userId);
@@ -2867,7 +2864,6 @@
             if (banSnap.exists()) {
                 const banData = banSnap.val();
                 if (banData.expiresAt > Date.now()) {
-                    // Bloqueado: ocultar calculadora, mostrar pantalla de bloqueo
                     document.getElementById('calc-lock-screen').style.display = 'none';
                     document.getElementById('ban-screen').classList.add('active');
                     const timerEl = document.getElementById('ban-timer');
@@ -2893,11 +2889,9 @@
                 }
             }
         }
-        // No baneado: mostrar la calculadora
         document.getElementById('calc-lock-screen').style.display = 'flex';
     }
 
-    // Ejecutar la comprobación al cargar la página
     startupCheckBan();
 
     document.getElementById('modal-overlay').addEventListener('click', (e) => {
